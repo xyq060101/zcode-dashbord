@@ -184,8 +184,12 @@ fn add_provider_model(
     model: String,
     context_limit: Option<i64>,
     output_limit: Option<i64>,
+    input_image: bool,
+    input_video: bool,
 ) -> Result<types::ZProviderConfig, String> {
-    zconfig::update_default(|doc| zconfig::add_model(doc, &id, &model, context_limit, output_limit))
+    zconfig::update_default(|doc| {
+        zconfig::add_model(doc, &id, &model, context_limit, output_limit, input_image, input_video)
+    })
 }
 
 #[tauri::command]
@@ -226,6 +230,34 @@ fn fetch_provider_models(id: String) -> Result<Vec<String>, String> {
 #[tauri::command]
 fn add_provider_models(id: String, models: Vec<String>) -> Result<types::ZProviderConfig, String> {
     zconfig::update_default(|doc| zconfig::add_models(doc, &id, &models).map(|_| ()))
+}
+
+/// add_provider 的响应:newId 是新生成的供应商 key,前端用它定位并展开新行
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddProviderResponse {
+    config: types::ZProviderConfig,
+    new_id: String,
+}
+
+#[tauri::command]
+fn add_provider(
+    name: String,
+    kind: String,
+    base_url: Option<String>,
+    api_key: Option<String>,
+) -> Result<AddProviderResponse, String> {
+    let mut new_id = String::new();
+    let config = zconfig::update_default(|doc| {
+        new_id = zconfig::add_provider(doc, &name, &kind, base_url, api_key)?;
+        Ok(())
+    })?;
+    Ok(AddProviderResponse { config, new_id })
+}
+
+#[tauri::command]
+fn remove_provider(id: String) -> Result<types::ZProviderConfig, String> {
+    zconfig::update_default(|doc| zconfig::remove_provider(doc, &id))
 }
 
 /// 展开主窗口;胶囊与主窗口互斥,展开时收起胶囊
@@ -417,6 +449,8 @@ pub fn run() {
             set_provider_model_input_modalities,
             fetch_provider_models,
             add_provider_models,
+            add_provider,
+            remove_provider,
             get_meta,
             show_main_window,
             set_mini_visible

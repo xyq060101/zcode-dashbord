@@ -227,3 +227,9 @@ export interface ZProviderConfig {
   path: string;
   providers: ZProviderEntry[];
 }
+
+/** add_provider 的响应;newId 是新生成的供应商 key,前端用它定位并展开新行 */
+export interface ZProviderAddResult {
+  config: ZProviderConfig;
+  newId: string;
+}

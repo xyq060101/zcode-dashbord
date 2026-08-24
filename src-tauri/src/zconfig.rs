@@ -203,14 +203,16 @@ fn model_entry_mut<'a>(
         .ok_or_else(|| format!("模型不存在:{model}"))
 }
 
-/// 新增模型。条目结构与现有数据对齐:modalities 固定 text/text,
-/// 上下文/输出上限任一填写才写 limit 字段
+/// 新增模型。条目结构与现有数据对齐:modalities.input = text + 勾选的 image/video,
+/// output 固定 text;上下文/输出上限任一填写才写 limit 字段
 pub fn add_model(
     doc: &mut Value,
     id: &str,
     model: &str,
     context_limit: Option<i64>,
     output_limit: Option<i64>,
+    input_image: bool,
+    input_video: bool,
 ) -> Result<(), String> {
     let name = model.trim();
     if name.is_empty() {
@@ -221,7 +223,7 @@ pub fn add_model(
     if models.contains_key(name) {
         return Err(format!("模型已存在:{name}"));
     }
-    insert_model_entry(models, name, context_limit, output_limit);
+    insert_model_entry(models, name, context_limit, output_limit, input_image, input_video);
     Ok(())
 }
 
@@ -239,7 +241,8 @@ pub fn add_models(doc: &mut Value, id: &str, names: &[String]) -> Result<usize, 
         if models.contains_key(&name) {
             continue;
         }
-        insert_model_entry(models, &name, None, None);
+        // 批量导入无法逐个勾模态,先按纯文本建条目,之后在界面上开
+        insert_model_entry(models, &name, None, None, false, false);
         added += 1;
     }
     if added == 0 {
@@ -253,6 +256,8 @@ fn insert_model_entry(
     name: &str,
     context_limit: Option<i64>,
     output_limit: Option<i64>,
+    input_image: bool,
+    input_video: bool,
 ) {
     let mut limit = Map::new();
     if let Some(v) = context_limit {
@@ -261,8 +266,15 @@ fn insert_model_entry(
     if let Some(v) = output_limit {
         limit.insert("output".into(), json!(v));
     }
+    let mut input = vec![Value::String("text".into())];
+    if input_image {
+        input.push(Value::String("image".into()));
+    }
+    if input_video {
+        input.push(Value::String("video".into()));
+    }
     let mut entry = Map::new();
-    entry.insert("modalities".into(), json!({"input": ["text"], "output": ["text"]}));
+    entry.insert("modalities".into(), json!({"input": input, "output": ["text"]}));
     if !limit.is_empty() {
         entry.insert("limit".into(), Value::Object(limit));
     }
@@ -334,6 +346,77 @@ pub fn set_model_input_modalities(
         input.push(Value::String("video".into()));
     }
     mods.insert("input".into(), Value::Array(input));
+    Ok(())
+}
+
+// ---------- 新增供应商 ----------
+
+/// 新增自定义供应商,条目结构与 zcode 自己写的自定义条目对齐:
+/// UUID 作 key、source=custom,options 里 baseURL/apiKey 有值才写,
+/// apiKeyRequired 恒为 true。返回新 id 供前端定位并展开
+pub fn add_provider(
+    doc: &mut Value,
+    name: &str,
+    kind: &str,
+    base_url: Option<String>,
+    api_key: Option<String>,
+) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("供应商名称不能为空".to_string());
+    }
+    let kind = kind.trim();
+    if kind.is_empty() {
+        return Err("供应商类型不能为空".to_string());
+    }
+    if !doc
+        .get("provider")
+        .map(|p| p.is_object())
+        .unwrap_or(false)
+    {
+        // 配置里还没有任何供应商时补出顶层 provider 对象
+        doc.as_object_mut()
+            .ok_or_else(|| "配置文件顶层不是对象".to_string())?
+            .insert("provider".into(), Value::Object(Map::new()));
+    }
+    let providers = doc
+        .get_mut("provider")
+        .and_then(|p| p.as_object_mut())
+        .expect("provider 刚确保为对象");
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut options = Map::new();
+    if let Some(u) = base_url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) {
+        options.insert("baseURL".into(), Value::String(u));
+    }
+    if let Some(k) = api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        options.insert("apiKey".into(), Value::String(k));
+    }
+    options.insert("apiKeyRequired".into(), Value::Bool(true));
+    providers.insert(
+        id.clone(),
+        json!({
+            "name": name,
+            "kind": kind,
+            "source": "custom",
+            "options": Value::Object(options),
+        }),
+    );
+    Ok(id)
+}
+
+/// 删除供应商条目。内置供应商(builtin: 前缀)是 zcode 自身的定义,
+/// 面板不允许删,这里同样兜底拒绝
+pub fn remove_provider(doc: &mut Value, id: &str) -> Result<(), String> {
+    if id.starts_with("builtin:") {
+        return Err(format!("内置供应商不可删除:{id}"));
+    }
+    let providers = doc
+        .get_mut("provider")
+        .and_then(|p| p.as_object_mut())
+        .ok_or_else(|| "配置文件中没有 provider 对象".to_string())?;
+    if providers.remove(id).is_none() {
+        return Err(format!("供应商不存在:{id}"));
+    }
     Ok(())
 }
 
@@ -653,9 +736,9 @@ mod tests {
     fn model_management_add_edit_remove() {
         let (dir, path) = fixture_file("models");
 
-        // 新增:带上限;模态默认 text/text
+        // 新增:带上限与图像输入;模态 input = text + 勾选项
         update(&path, |doc| {
-            add_model(doc, "2dbad4a2-uuid-1", "new-model", Some(128000), None)
+            add_model(doc, "2dbad4a2-uuid-1", "new-model", Some(128000), None, true, false)
         })
         .unwrap();
         let cfg = load_config(&path).unwrap();
@@ -663,7 +746,7 @@ mod tests {
         let m = custom.models.iter().find(|m| m.name == "new-model").unwrap();
         assert_eq!(m.context_limit, Some(128000));
         assert_eq!(m.output_limit, None);
-        assert!(!m.input_image && !m.input_video);
+        assert!(m.input_image && !m.input_video);
 
         // 编辑 limit 与输入模态
         update(&path, |doc| {
@@ -703,11 +786,11 @@ mod tests {
         assert!(custom.models.iter().any(|m| m.name == "kimi-k3"));
 
         // 错误分支:重名、不存在、空白名、未知供应商
-        assert!(update(&path, |doc| add_model(doc, "2dbad4a2-uuid-1", "kimi-k3", None, None))
+        assert!(update(&path, |doc| add_model(doc, "2dbad4a2-uuid-1", "kimi-k3", None, None, false, false))
             .is_err());
         assert!(update(&path, |doc| remove_model(doc, "2dbad4a2-uuid-1", "nope")).is_err());
-        assert!(update(&path, |doc| add_model(doc, "2dbad4a2-uuid-1", "   ", None, None)).is_err());
-        assert!(update(&path, |doc| add_model(doc, "nope", "x", None, None)).is_err());
+        assert!(update(&path, |doc| add_model(doc, "2dbad4a2-uuid-1", "   ", None, None, false, false)).is_err());
+        assert!(update(&path, |doc| add_model(doc, "nope", "x", None, None, false, false)).is_err());
         assert!(update(&path, |doc| set_model_input_modalities(
             doc,
             "2dbad4a2-uuid-1",
@@ -781,6 +864,88 @@ mod tests {
             .is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn add_provider_creates_custom_entry_with_uuid_key() {
+        let (dir, path) = fixture_file("add-provider");
+        let mut id = String::new();
+        update(&path, |doc| {
+            id = add_provider(
+                doc,
+                " 我的中转站 ",
+                "openai-compatible",
+                Some(" https://relay.example.com/v1 ".into()),
+                Some("sk-brandnew-12345678".into()),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+        // key 是合法 UUID,与 builtin 前缀风格区分
+        assert!(uuid::Uuid::parse_str(&id).is_ok());
+        let doc = load(&path).unwrap();
+        // 未知顶层键不受影响,新条目结构与 zcode 自写自定义条目一致
+        assert!(doc.get("someFutureTopLevelKey").is_some());
+        let entry = doc.pointer(&format!("/provider/{id}")).unwrap();
+        assert_eq!(entry["name"], "我的中转站");
+        assert_eq!(entry["kind"], "openai-compatible");
+        assert_eq!(entry["source"], "custom");
+        assert_eq!(entry["options"]["baseURL"], "https://relay.example.com/v1");
+        assert_eq!(entry["options"]["apiKeyRequired"], Value::Bool(true));
+        // 读回视图:enabled 缺失视为启用,builtin 为 false
+        let cfg = load_config(&path).unwrap();
+        let p = cfg.providers.iter().find(|p| p.id == id).unwrap();
+        assert!(!p.builtin && p.enabled);
+        assert!(p.has_api_key);
+
+        // 可选字段留空时不写入对应 options 键
+        let mut id2 = String::new();
+        update(&path, |doc| {
+            id2 = add_provider(doc, "极简", "anthropic", None, Some("  ".into()))?;
+            Ok(())
+        })
+        .unwrap();
+        let opts = load(&path).unwrap().pointer(&format!("/provider/{id2}/options")).unwrap().clone();
+        assert!(opts.get("baseURL").is_none());
+        assert!(opts.get("apiKey").is_none());
+        assert_eq!(opts.get("apiKeyRequired"), Some(&Value::Bool(true)));
+
+        // 配置里没有 provider 对象时也能从零建出
+        let dir2 = temp_dir("fresh");
+        let fresh = dir2.join("config.json");
+        std::fs::write(&fresh, r#"{"someOtherKey":1}"#).unwrap();
+        let mut id3 = String::new();
+        update(&fresh, |doc| {
+            id3 = add_provider(doc, "首个", "anthropic", None, None)?;
+            Ok(())
+        })
+        .unwrap();
+        let doc = load(&fresh).unwrap();
+        assert!(doc.get("someOtherKey").is_some());
+        assert!(doc.pointer(&format!("/provider/{id3}")).is_some());
+
+        // 空白名称/类型报错且不落盘
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(update(&path, |doc| add_provider(doc, "  ", "anthropic", None, None).map(|_| ()))
+            .is_err());
+        assert!(update(&path, |doc| add_provider(doc, "x", "  ", None, None).map(|_| ())).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // 删除:自定义条目可删,其他条目不受影响
+        update(&path, |doc| remove_provider(doc, &id2)).unwrap();
+        let cfg = load_config(&path).unwrap();
+        assert!(!cfg.providers.iter().any(|p| p.id == id2));
+        assert!(cfg.providers.iter().any(|p| p.id == id));
+
+        // 内置供应商与不存在的 id 都拒绝,文件不动
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(update(&path, |doc| remove_provider(doc, "builtin:zai-coding-plan")).is_err());
+        assert!(update(&path, |doc| remove_provider(doc, "nope")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(temp_dir("fresh"));
     }
 
     #[test]

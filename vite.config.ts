@@ -1,10 +1,17 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
 
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+
 // Tauri 环境的 vite 配置:端口固定供 tauri.conf.json 的 devUrl 使用
 export default defineConfig({
   plugins: [react()],
+  // 版本号唯一来源是 package.json,编译期注入供界面展示
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   clearScreen: false,
   server: {
     port: 5173,

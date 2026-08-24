@@ -180,7 +180,12 @@ export default function App() {
     <div className="app">
       <header className="header">
         <div>
-          <h1>ZCode 使用统计</h1>
+          <h1>
+            ZCode 使用统计
+            <span className="version-badge" title="应用版本">
+              v{__APP_VERSION__}
+            </span>
+          </h1>
           <div className="subtitle">zcode · 本地数据实时统计</div>
         </div>
         <div className="header-actions">
