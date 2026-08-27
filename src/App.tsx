@@ -35,6 +35,7 @@ import {
   ChartNoAxesColumn,
   ClipboardList,
   Contrast,
+  DollarSign,
   Moon,
   PictureInPicture2,
   RefreshCw,
@@ -70,6 +71,7 @@ const TABS = [
   { value: "health", label: "健康与性能", icon: Stethoscope },
   { value: "log", label: "请求日志", icon: ScrollText },
   { value: "settings", label: "供应商与模型", icon: Settings },
+  { value: "pricing", label: "模型单价", icon: DollarSign },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
 const TAB_KEY = "activeTab";
@@ -103,11 +105,12 @@ export default function App() {
   const [themeMode, setThemeModeState] = useState<ThemeMode>(getThemeMode);
   const [tab, setTab] = useState<Tab>(getInitialTab);
   const themeOpt = THEME_OPTIONS.find((o) => o.value === themeMode);
+  const mainRef = useRef<HTMLDivElement>(null);
 
   const switchTab = (t: Tab) => {
     setTab(t);
     localStorage.setItem(TAB_KEY, t);
-    window.scrollTo({ top: 0 });
+    mainRef.current?.scrollTo({ top: 0 });
   };
 
   const setRefreshSec = (sec: number) => {
@@ -230,6 +233,8 @@ export default function App() {
           ))}
         </nav>
 
+        {/* tabs 固定在外层 main,只有这一层滚动:滚动条不会贯穿 tab 栏 */}
+        <div className="main-scroll" ref={mainRef}>
         {tab === "overview" && (
           <>
             <SummaryCards summary={summary} />
@@ -262,12 +267,12 @@ export default function App() {
 
         {tab === "log" && <RequestLog range={range} reloadKey={reloadKey} />}
 
-        {tab === "settings" && (
-          <>
-            <ProviderPanel />
-            <PricingPanel onSaved={() => setReloadKey((k) => k + 1)} />
-          </>
+        {tab === "settings" && <ProviderPanel />}
+
+        {tab === "pricing" && (
+          <PricingPanel onSaved={() => setReloadKey((k) => k + 1)} />
         )}
+        </div>
       </main>
     </div>
   );

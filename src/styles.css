@@ -26,6 +26,8 @@
   --hm-2: rgba(96, 165, 250, 0.45);
   --hm-3: rgba(96, 165, 250, 0.7);
   --hm-4: rgba(96, 165, 250, 1);
+  --scrollbar: rgba(255, 255, 255, 0.16);
+  --scrollbar-hover: rgba(255, 255, 255, 0.28);
   color-scheme: dark;
 }
 
@@ -57,11 +59,19 @@
   --hm-2: rgba(37, 99, 235, 0.38);
   --hm-3: rgba(37, 99, 235, 0.62);
   --hm-4: rgba(37, 99, 235, 0.9);
+  --scrollbar: rgba(28, 34, 48, 0.18);
+  --scrollbar-hover: rgba(28, 34, 48, 0.3);
   color-scheme: light;
 }
 
 * {
   box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
 }
 
 body {
@@ -74,10 +84,35 @@ body {
   font-size: 14px;
 }
 
+/* ---------- 滚动条:半透明滑块、透明轨道(content-box 裁出细滑块,保留宽热区) ---------- */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: var(--scrollbar-hover);
+  background-clip: content-box;
+}
+
+/* 满高 flex 列:header 与 tabs 固定,只有 .main-scroll 内部滚动 */
 .app {
   max-width: 1280px;
   margin: 0 auto;
   padding: 20px 24px 48px;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
 }
 
 /* ---------- header ---------- */
@@ -88,6 +123,21 @@ body {
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 20px;
+  flex: none;
+}
+
+/* main 为 flex 列:tabs 固定在外层,只有 .main-scroll 滚动,滚动条不经过 tab 栏 */
+main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.main-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .header h1 {
@@ -125,9 +175,13 @@ body {
 .tabs {
   display: flex;
   gap: 4px;
-  border-bottom: 1px solid var(--border);
+  /* 分隔线用内阴影画在容器内侧:tab 的 2px 下边沿正好盖住它。
+     不能用 border-bottom + tab 负 margin——overflow-x:auto 会把
+     overflow-y 计算成 auto,负 margin 溢出的 1px 会让右侧恒出竖滚动条 */
+  box-shadow: inset 0 -1px 0 var(--border);
   margin-bottom: 16px;
   overflow-x: auto;
+  flex: none;
 }
 
 .tab {
@@ -137,7 +191,6 @@ body {
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
   color: var(--muted);
   padding: 8px 14px;
   cursor: pointer;
@@ -413,6 +466,22 @@ body {
   color: var(--on-accent);
 }
 
+/* 只选了开始还没选结束:起点以浅色待定态展示,与完成态的实心边沿区分 */
+.cal-day.edge.pending {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* 未选完时鼠标扫过的候选区间预览 */
+.cal-day.preview {
+  background: var(--accent-soft);
+  border-radius: 0;
+}
+
+.cal-day.preview-to {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
 /* 当天标记为数字下方的小圆点 */
 .cal-day.today::after,
 .cal-cell.today::after {
@@ -467,6 +536,71 @@ body {
   color: var(--on-accent);
 }
 
+/* 秒级时刻输入与「此刻」开关 */
+.cal-times {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.cal-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cal-time-input {
+  width: 64px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.cal-time-input:focus {
+  border-color: var(--accent);
+}
+
+.cal-time-input.invalid {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.cal-time-input:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cal-now {
+  margin-left: auto;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.cal-now:hover:not(.on) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.cal-now.on {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
 .cal-foot {
   display: flex;
   align-items: center;
@@ -478,11 +612,16 @@ body {
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .cal-actions {
   display: inline-flex;
   gap: 6px;
+  flex: none;
 }
 
 .cal-btn {
@@ -493,6 +632,7 @@ body {
   padding: 3px 10px;
   font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .cal-btn:hover:not(:disabled) {
@@ -601,6 +741,22 @@ body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
+}
+
+/* grid 子项默认 min-width:auto,会被内部 nowrap 表格撑破导致整页横滚 */
+.grid-2 > * {
+  min-width: 0;
+}
+
+/* 首列是模型名/项目名等长文本,允许换行把表格最小宽度让给数字列 */
+.grid-2 .table td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 极端窄宽度下表格内部横滚兜底,不把滚动条传导给页面 */
+.table-wrap {
+  overflow-x: auto;
 }
 
 @media (max-width: 960px) {

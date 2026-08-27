@@ -7,6 +7,7 @@ export function LatencyPanel({ stats }: { stats: LatencyStat[] }) {
       <div className="panel-title">
         模型延迟<span className="panel-sub">端到端耗时 · 首 token 延迟</span>
       </div>
+      <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
@@ -42,6 +43,7 @@ export function LatencyPanel({ stats }: { stats: LatencyStat[] }) {
           )}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

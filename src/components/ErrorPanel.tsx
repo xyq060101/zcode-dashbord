@@ -48,6 +48,7 @@ export function ErrorPanel({ stats }: { stats: ErrorStats | null }) {
           <span className="stat-chip-value">{fmtNumber(s.contextExceeded)}</span>
         </div>
       </div>
+      <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
@@ -80,6 +81,7 @@ export function ErrorPanel({ stats }: { stats: ErrorStats | null }) {
           )}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

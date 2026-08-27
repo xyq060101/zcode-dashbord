@@ -5,6 +5,7 @@ export function ModelTable({ stats }: { stats: ModelStat[] }) {
   return (
     <div className="panel">
       <div className="panel-title">按模型</div>
+      <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
@@ -43,6 +44,7 @@ export function ModelTable({ stats }: { stats: ModelStat[] }) {
           )}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

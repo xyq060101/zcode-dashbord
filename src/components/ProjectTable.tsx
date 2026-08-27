@@ -5,6 +5,7 @@ export function ProjectTable({ stats }: { stats: ProjectStat[] }) {
   return (
     <div className="panel">
       <div className="panel-title">按项目</div>
+      <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
@@ -38,6 +39,7 @@ export function ProjectTable({ stats }: { stats: ProjectStat[] }) {
           )}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

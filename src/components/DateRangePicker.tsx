@@ -26,35 +26,71 @@ function startOfYesterday(): number {
   return d.getTime();
 }
 
-/** 把 preset(+自定义日期)换算成查询范围 */
+/** 自定义范围明细:日期由日历选取,时刻精确到秒;结束后也可取「此刻」 */
+export interface CustomRange {
+  fromDate: string; // YYYY-MM-DD
+  toDate: string; // YYYY-MM-DD;结束后为「此刻」时可空
+  fromTime: string; // HH:MM:SS
+  toTime: string; // HH:MM:SS
+  endNow: boolean; // 结束 = 刷新那一刻:查询不传上界,服务端按当次时刻截取
+}
+
+const EMPTY_CUSTOM: CustomRange = {
+  fromDate: "",
+  toDate: "",
+  fromTime: "00:00:00",
+  toTime: "23:59:59",
+  endNow: false,
+};
+
+const TIME_RE = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/;
+
+/** 宽松解析用户敲入的时刻(可省略秒),合法则归一化为 HH:MM:SS,否则返回 null */
+function normTime(raw: string): string | null {
+  const m = TIME_RE.exec(raw.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  const s = Number(m[3] ?? 0);
+  if (h > 23 || mi > 59 || s > 59) return null;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(h)}:${p(mi)}:${p(s)}`;
+}
+
+function stamp(date?: string, time?: string): number | undefined {
+  if (!date || !time) return undefined;
+  const ms = new Date(`${date}T${time}`).getTime();
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** 把 preset(+自定义范围)换算成查询范围 */
 export function useRange(): {
   preset: Preset;
   setPreset: (p: Preset) => void;
-  customFrom: string;
-  customTo: string;
-  setCustom: (from: string, to: string) => void;
+  custom: CustomRange;
+  setCustom: (patch: Partial<CustomRange>) => void;
+  resetCustom: () => void;
   range: Range;
 } {
   const [preset, setPresetState] = useState<Preset>("today");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
+  const [custom, setCustomState] = useState<CustomRange>(EMPTY_CUSTOM);
 
   const setPreset = (p: Preset) => {
     setPresetState(p);
-    if (p !== "custom") {
-      setCustomFrom("");
-      setCustomTo("");
-    }
+    if (p !== "custom") setCustomState(EMPTY_CUSTOM);
   };
 
-  const setCustom = (from: string, to: string) => {
-    setCustomFrom(from);
-    setCustomTo(to);
-    if (from || to) setPresetState("custom");
+  const setCustom = (patch: Partial<CustomRange>) => {
+    setCustomState((c) => ({ ...c, ...patch }));
+    if (patch.fromDate !== undefined || patch.toDate !== undefined) setPresetState("custom");
   };
+
+  const resetCustom = () => setCustomState(EMPTY_CUSTOM);
 
   // 用 useMemo 稳定 range 的对象身份,避免依赖它的 useEffect 无限循环。
-  // 预设范围不设 to:上界由服务端按每次查询的时刻决定,定时刷新才能查到新产生的数据
+  // 预设范围不设 to:上界由服务端按每次查询的时刻决定,定时刷新才能查到新产生的数据;
+  // 自定义选了「此刻」同理也不设 to。固定的结束时刻按含该整秒计(+999ms),
+  // 与旧版「当天 23:59:59」的上界口径一致。
   const range = useMemo(() => {
     const now = Date.now();
     switch (preset) {
@@ -68,16 +104,18 @@ export function useRange(): {
       case "30d":
         return { from: now - 30 * 86400_000 };
       case "custom": {
-        const from = customFrom ? new Date(customFrom + "T00:00:00").getTime() : undefined;
-        const to = customTo ? new Date(customTo + "T23:59:59.999").getTime() : undefined;
-        return { from, to };
+        const from = stamp(custom.fromDate, custom.fromTime);
+        // 「此刻」不传上界;没选完结束日期也不传(避免半选状态拦掉全部数据)
+        const to =
+          !custom.endNow ? stamp(custom.toDate, custom.toTime) : undefined;
+        return { from, to: to === undefined ? undefined : to + 999 };
       }
       default:
         return {};
     }
-  }, [preset, customFrom, customTo]);
+  }, [preset, custom]);
 
-  return { preset, setPreset, customFrom, customTo, setCustom, range };
+  return { preset, setPreset, custom, setCustom, resetCustom, range };
 }
 
 const DOW = ["一", "二", "三", "四", "五", "六", "日"];
@@ -93,9 +131,8 @@ function parseKey(s: string): Date {
 }
 
 type RangeCalendarProps = {
-  from: string;
-  to: string;
-  onPick: (from: string, to: string) => void;
+  custom: CustomRange;
+  onChange: (patch: Partial<CustomRange>) => void;
   onClear: () => void;
   onDone: () => void;
 };
@@ -103,13 +140,55 @@ type RangeCalendarProps = {
 type CalMode = "days" | "months" | "years";
 const YEARS_PER_PAGE = 12;
 
+/**
+ * 秒级时刻输入:草稿只在编辑中生效;失焦/回车校验归一化后提交,
+ * 非法输入标红,失焦回退到已提交值。
+ */
+function TimeField({
+  value,
+  disabled,
+  onCommit,
+}: {
+  value: string;
+  disabled?: boolean;
+  onCommit: (t: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const invalid = draft !== null && normTime(draft) === null;
+  return (
+    <input
+      className={"cal-time-input" + (invalid ? " invalid" : "")}
+      value={draft ?? value}
+      disabled={disabled}
+      placeholder="--:--:--"
+      spellCheck={false}
+      aria-label="时刻"
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => {
+        if (draft !== null) {
+          const n = normTime(draft);
+          if (n) onCommit(n);
+        }
+        setDraft(null);
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 /** 范围日历:先点开始再点结束,替代原生 date input;标题里的年/月可点开快选面板 */
-function RangeCalendar({ from, to, onPick, onClear, onDone }: RangeCalendarProps) {
+function RangeCalendar({ custom, onChange, onClear, onDone }: RangeCalendarProps) {
+  const { fromDate, toDate, fromTime, toTime, endNow } = custom;
   const now = new Date();
   const nowY = now.getFullYear();
   const nowM = now.getMonth();
-  const [view, setView] = useState(() => (from ? parseKey(from) : new Date()));
+  const [view, setView] = useState(() => (fromDate ? parseKey(fromDate) : new Date()));
   const [mode, setMode] = useState<CalMode>("days");
+  // 悬停预览:未选完结束时,鼠标扫过的日期实时勾出候选区间
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
   // 年份面板按 12 年一页翻页
   const [yearPage, setYearPage] = useState(
     () => Math.floor(view.getFullYear() / YEARS_PER_PAGE) * YEARS_PER_PAGE,
@@ -150,13 +229,19 @@ function RangeCalendar({ from, to, onPick, onClear, onDone }: RangeCalendarProps
     cells.push(d.getMonth() === vm ? d : null);
   }
 
+  const complete = !!fromDate && (!!toDate || endNow);
   const pick = (key: string) => {
-    if (!from || to) onPick(key, "");
-    else if (key >= from) onPick(from, key);
-    else onPick(key, "");
-  };
-
-  const hint = !from ? "请选择开始日期" : !to ? "请选择结束日期" : `${from.slice(5)} ~ ${to.slice(5)}`;
+    if (!fromDate || complete) onChange({ fromDate: key, toDate: "", endNow: false });
+    else if (key >= fromDate) onChange({ toDate: key });
+    else onChange({ fromDate: key, toDate: "", endNow: false });
+  };  const hint =
+    !fromDate
+      ? "请选择开始日期"
+      : !complete
+        ? "请选择结束日期或点「此刻」"
+        : endNow
+          ? `${fromDate.slice(5)} ~ 此刻`
+          : `${fromDate.slice(5)} ~ ${toDate.slice(5)}`;
 
   return (
     <div className="range-calendar">
@@ -205,7 +290,7 @@ function RangeCalendar({ from, to, onPick, onClear, onDone }: RangeCalendarProps
         </button>
       </div>
       {mode === "days" && (
-        <div className="cal-grid">
+        <div className="cal-grid" onMouseLeave={() => setHoverKey(null)}>
           {DOW.map((d) => (
             <span key={d} className="cal-dow">
               {d}
@@ -215,16 +300,32 @@ function RangeCalendar({ from, to, onPick, onClear, onDone }: RangeCalendarProps
             if (!d) return <span key={`blank-${i}`} />;
             const key = toKey(d);
             const future = key > todayKey;
-            const edge = key === from || key === to;
-            const inRange = !!from && !!to && key > from && key < to;
+            // 只选了开始、还没选结束时,起点显示为浅色待定态;鼠标扫过处实时预览候选区间
+            const selecting = !!fromDate && !complete;
+            const pending = selecting && key === fromDate;
+            const preview = selecting && !!hoverKey && hoverKey >= fromDate && key > fromDate && key <= hoverKey;
+            const previewTo = selecting && !!hoverKey && hoverKey >= fromDate && key === hoverKey;
+            const edge = (!pending && key === fromDate) || (!endNow && key === toDate);
+            const inRange =
+              !!fromDate && !!toDate && !endNow && key > fromDate && key < toDate;
             const cls =
               "cal-day" +
               (future ? " disabled" : "") +
               (inRange ? " in-range" : "") +
-              (edge ? " edge" : "") +
+              (preview ? " preview" : "") +
+              (previewTo ? " preview-to" : "") +
+              (pending ? " edge pending" : "") +
+              (!pending && edge ? " edge" : "") +
               (key === todayKey ? " today" : "");
             return (
-              <button key={key} type="button" className={cls} disabled={future} onClick={() => pick(key)}>
+              <button
+                key={key}
+                type="button"
+                className={cls}
+                disabled={future}
+                onMouseEnter={() => setHoverKey(key)}
+                onClick={() => pick(key)}
+              >
                 {d.getDate()}
               </button>
             );
@@ -269,13 +370,36 @@ function RangeCalendar({ from, to, onPick, onClear, onDone }: RangeCalendarProps
         </div>
       )}
 
+      <div className="cal-times">
+        <label className="cal-time">
+          <span>开始</span>
+          <TimeField value={fromTime} onCommit={(t) => onChange({ fromTime: t })} />
+        </label>
+        <label className="cal-time">
+          <span>结束</span>
+          <TimeField
+            value={toTime}
+            disabled={endNow}
+            onCommit={(t) => onChange({ toTime: t })}
+          />
+          <button
+            type="button"
+            className={"cal-now" + (endNow ? " on" : "")}
+            title={endNow ? "结束时刻固定到所选值" : "结束时间随每次刷新走到当前一刻"}
+            onClick={() => onChange({ endNow: !endNow })}
+          >
+            此刻
+          </button>
+        </label>
+      </div>
+
       <div className="cal-foot">
         <span className="cal-hint">{hint}</span>
         <span className="cal-actions">
           <button type="button" className="cal-btn" onClick={onClear}>
             清空
           </button>
-          <button type="button" className="cal-btn primary" onClick={onDone} disabled={!from || !to}>
+          <button type="button" className="cal-btn primary" onClick={onDone} disabled={!complete}>
             确定
           </button>
         </span>
@@ -285,19 +409,20 @@ function RangeCalendar({ from, to, onPick, onClear, onDone }: RangeCalendarProps
 }
 
 export function DateRangePicker(props: ReturnType<typeof useRange>) {
-  const { preset, setPreset, customFrom, customTo, setCustom } = props;
+  const { preset, setPreset, custom, setCustom, resetCustom } = props;
 
   // 自定义范围时触发器/选项显示紧凑的 MM-DD 区间,未选完则用省略号占位
   const options = useMemo<DropdownOption<Preset>[]>(() => {
-    const customLabel =
-      customFrom || customTo
-        ? `${customFrom ? customFrom.slice(5) : "…"} ~ ${customTo ? customTo.slice(5) : "…"}`
-        : "自定义";
+    const { fromDate, toDate, endNow } = custom;
+    const picked = fromDate || toDate;
+    const customLabel = !picked
+      ? "自定义"
+      : `${fromDate ? fromDate.slice(5) : "…"} ~ ${endNow ? "此刻" : toDate ? toDate.slice(5) : "…"}`;
     return [
       ...PRESETS.map((p) => ({ value: p.key, label: p.label })),
       { value: "custom", label: customLabel, keepOpen: true },
     ];
-  }, [customFrom, customTo]);
+  }, [custom]);
 
   return (
     <Dropdown
@@ -308,13 +433,7 @@ export function DateRangePicker(props: ReturnType<typeof useRange>) {
       title="时间范围"
       extra={({ close }) =>
         preset === "custom" ? (
-          <RangeCalendar
-            from={customFrom}
-            to={customTo}
-            onPick={setCustom}
-            onClear={() => setCustom("", "")}
-            onDone={close}
-          />
+          <RangeCalendar custom={custom} onChange={setCustom} onClear={resetCustom} onDone={close} />
         ) : null
       }
     />

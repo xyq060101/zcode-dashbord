@@ -184,11 +184,11 @@ fn add_provider_model(
     model: String,
     context_limit: Option<i64>,
     output_limit: Option<i64>,
-    input_image: bool,
-    input_video: bool,
+    image: bool,
+    video: bool,
 ) -> Result<types::ZProviderConfig, String> {
     zconfig::update_default(|doc| {
-        zconfig::add_model(doc, &id, &model, context_limit, output_limit, input_image, input_video)
+        zconfig::add_model(doc, &id, &model, context_limit, output_limit, image, video)
     })
 }
 
